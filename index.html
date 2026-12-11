@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Axiom AR6 / RichAuto B18 — G-Code Cycle Time Estimator</title>
+<style>
+  :root {
+    --bg: #0f1217;
+    --panel: #171c24;
+    --panel-2: #1e2530;
+    --border: #2a3342;
+    --text: #e6ecf5;
+    --muted: #8b98ad;
+    --accent: #38bdf8;
+    --accent-dim: rgba(56, 189, 248, 0.14);
+    --amber: #f59e0b;
+    --amber-dim: rgba(245, 158, 11, 0.16);
+    --green: #22c55e;
+    --red: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.45;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  header h1 {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  header .sub {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-top: 2px;
+  }
+  .badge {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--accent-dim);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+  }
+  .container {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 20px 24px 40px;
+    display: grid;
+    grid-template-columns: 360px 1fr;
+    gap: 20px;
+  }
+  @media (max-width: 960px) {
+    .container { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .card h2 {
+    margin: 0 0 12px;
+    font-size: 0.92rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .dropzone {
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 28px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    background: rgba(255,255,255,0.015);
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .dropzone strong { display: block; font-size: 1rem; margin-bottom: 4px; }
+  .dropzone span { color: var(--muted); font-size: 0.82rem; }
+  input[type="file"] { display: none; }
+
+  .big-time-wrap {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px 18px;
+    border-radius: 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .big-time-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .big-time {
+    font-family: var(--mono);
+    font-size: 2.35rem;
+    font-weight: 700;
+    color: var(--accent);
+    line-height: 1.1;
+  }
+  .file-meta {
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    color: var(--muted);
+    text-align: right;
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  .stat {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .stat .k { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font-family: var(--mono); font-size: 1.05rem; font-weight: 600; margin-top: 3px; }
+  .stat.warn .v { color: var(--amber); }
+
+  .canvas-wrap {
+    position: relative;
+    background: #090b0f;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    height: 440px;
+  }
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 10px;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 0.75rem; color: var(--muted); }
+  .field input {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.86rem;
+    padding: 7px 9px;
+    border-radius: 6px;
+    width: 100%;
+  }
+  .field input:focus { outline: none; border-color: var(--accent); }
+
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary {
+    background: var(--accent);
+    color: #081018;
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+  button.primary:hover { filter: brightness(1.08); }
+
+  .cal-box {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .cal-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 6px;
+  }
+  .cal-row input {
+    flex: 1;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.9rem;
+    padding: 7px 9px;
+    border-radius: 6px;
+  }
+  .cal-msg {
+    margin-top: 8px;
+    font-size: 0.8rem;
+    font-family: var(--mono);
+    color: var(--green);
+    min-height: 1.2em;
+  }
+  .stack { display: flex; flex-direction: column; gap: 16px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Axiom AR6 / RichAuto B18 — G-Code Cycle Time Estimator</h1>
+    <div class="sub">100% Offline Standalone Tool &bull; Calibrated Kinematic + Tight-Arc DSP Model</div>
+  </div>
+  <span class="badge">AR6 / B18 Profile Ready</span>
+</header>
+
+<main class="container">
+  <!-- LEFT COLUMN: File Drop & Machine Profile -->
+  <div class="stack">
+    <section class="card">
+      <h2>1. Load Toolpath</h2>
+      <div id="dropzone" class="dropzone">
+        <strong>Drop G-Code File Here</strong>
+        <span>or click to browse (.nc, .mmg, .tap, .gcode)</span>
+        <input id="fileInput" type="file" accept=".nc,.mmg,.tap,.gcode,.txt" />
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Machine Profile (RichAuto B18)</h2>
+      <div class="form-grid">
+        <div class="field">
+          <label for="rapid_xy_mm_min">XY Max Rapid (mm/min)</label>
+          <input id="rapid_xy_mm_min" type="number" step="50" />
+        </div>
+        <div class="field">
+          <label for="rapid_z_mm_min">Z Max Rapid (mm/min)</label>
+          <input id="rapid_z_mm_min" type="number" step="50" />
+        </div>
+        <div class="field">
+          <label for="z_max_feed_mm_min">Z Max Feed (mm/min)</label>
+          <input id="z_max_feed_mm_min" type="number" step="50" />
+        </div>
+        <div class="field">
+          <label for="start_speed_mm_min">Start Speed (mm/min)</label>
+          <input id="start_speed_mm_min" type="number" step="10" />
+        </div>
+        <div class="field">
+          <label for="accel_xy_mm_s2">XY Accel (mm/s²)</label>
+          <input id="accel_xy_mm_s2" type="number" step="25" />
+        </div>
+        <div class="field">
+          <label for="accel_z_mm_s2">Z Accel (mm/s²)</label>
+          <input id="accel_z_mm_s2" type="number" step="25" />
+        </div>
+        <div class="field">
+          <label for="curve_accel_mm_s2">Curve Accel (mm/s²)</label>
+          <input id="curve_accel_mm_s2" type="number" step="25" />
+        </div>
+        <div class="field">
+          <label for="junction_dev_mm">Junction Dev (mm)</label>
+          <input id="junction_dev_mm" type="number" step="0.01" />
+        </div>
+        <div class="field">
+          <label for="small_arc_radius_mm">Tight Arc Threshold (mm)</label>
+          <input id="small_arc_radius_mm" type="number" step="0.1" />
+        </div>
+        <div class="field">
+          <label for="small_arc_overhead_ms">Tight Arc Lag (ms)</label>
+          <input id="small_arc_overhead_ms" type="number" step="1" />
+        </div>
+        <div class="field">
+          <label for="spindle_delay_s">Spindle Dwell (s)</label>
+          <input id="spindle_delay_s" type="number" step="1" />
+        </div>
+        <div class="field">
+          <label for="feed_override">Speed Ratio (1.0 = 100%)</label>
+          <input id="feed_override" type="number" step="0.05" />
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button id="btnReset">Reset Defaults</button>
+        <button id="btnExportJson">Export JSON</button>
+        <button id="btnImportJson">Import JSON</button>
+        <input id="jsonInput" type="file" accept=".json" />
+      </div>
+
+      <div class="cal-box">
+        <h2>3. Stopwatch Calibrator</h2>
+        <div style="font-size:0.78rem; color:var(--muted);">
+          Enter actual measured time (MM:SS) to tune tight-arc lag for the loaded file:
+        </div>
+        <div class="cal-row">
+          <input id="calActual" type="text" placeholder="e.g. 19:21" />
+          <button id="btnCalibrate" class="primary">Calibrate</button>
+        </div>
+        <div id="calMsg" class="cal-msg"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- RIGHT COLUMN: Results & 2D Toolpath Preview -->
+  <div class="stack">
+    <section class="card">
+      <h2>Estimated Cycle Time</h2>
+      <div class="big-time-wrap">
+        <div>
+          <div class="big-time-label">Predicted Real Cut Time</div>
+          <div id="estTotal" class="big-time">--:--</div>
+        </div>
+        <div id="fileMeta" class="file-meta">No file loaded</div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><div class="k">Linear Cuts (G1)</div><div id="stLinear" class="v">--:--</div></div>
+        <div class="stat"><div class="k">Arc Cuts (G2/G3)</div><div id="stArc" class="v">--:--</div></div>
+        <div class="stat"><div class="k">Rapids (G0)</div><div id="stRapid" class="v">--:--</div></div>
+        <div class="stat warn"><div class="k">Tight-Arc DSP Lag</div><div id="stOverhead" class="v">--:--</div></div>
+        <div class="stat"><div class="k">Total Blocks</div><div id="stBlocks" class="v">0</div></div>
+        <div class="stat warn"><div class="k">Tight Arcs (&lt;R)</div><div id="stTightArcs" class="v">0</div></div>
+        <div class="stat"><div class="k">Cut Distance</div><div id="stCutDist" class="v">0 mm</div></div>
+        <div class="stat"><div class="k">Z Rapid Distance</div><div id="stZRapid" class="v">0 mm</div></div>
+      </div>
+
+      <h2>2D XY Toolpath Preview</h2>
+      <div class="canvas-wrap">
+        <canvas id="previewCanvas"></canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><span class="swatch" style="background:#475569; border-bottom:1px dashed #94a3b8;"></span>G0 Rapid</div>
+        <div class="legend-item"><span class="swatch" style="background:#38bdf8;"></span>G1 Linear Cut</div>
+        <div class="legend-item"><span class="swatch" style="background:#818cf8;"></span>Normal Arc (R &ge; threshold)</div>
+        <div class="legend-item"><span class="swatch" style="background:#f59e0b;"></span>Tight Arc Bottleneck (R &lt; threshold)</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const DEFAULT_PROFILE = {
+  rapid_xy_mm_min: 5000,
+  rapid_z_mm_min: 800,
+  z_max_feed_mm_min: 800,
+  accel_xy_mm_s2: 800,
+  accel_z_mm_s2: 400,
+  curve_accel_mm_s2: 800,
+  start_speed_mm_min: 100,
+  junction_dev_mm: 0.05,
+  small_arc_radius_mm: 2.0,
+  small_arc_overhead_ms: 102,
+  spindle_delay_s: 6,
+  feed_override: 1.0
+};
+
+const STORAGE_KEY = "axiom_ar6_b18_profile_v3";
+let profile = loadProfile();
+let currentMoves = [];
+let currentFileName = "";
+
+function loadProfile() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) return { ...DEFAULT_PROFILE, ...JSON.parse(saved) };
+  } catch (e) {}
+  return { ...DEFAULT_PROFILE };
+}
+
+function saveProfile() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(profile)); } catch (e) {}
+}
+
+function syncInputsFromProfile() {
+  for (const key of Object.keys(DEFAULT_PROFILE)) {
+    const el = document.getElementById(key);
+    if (el) el.value = profile[key];
+  }
+}
+
+function syncProfileFromInputs() {
+  for (const key of Object.keys(DEFAULT_PROFILE)) {
+    const el = document.getElementById(key);
+    if (el) {
+      const val = parseFloat(el.value);
+      if (!Number.isNaN(val)) profile[key] = val;
+    }
+  }
+  saveProfile();
+}
+
+function fmtTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "--:--";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const sStr = s < 10 ? "0" + s.toFixed(1) : s.toFixed(1);
+  if (h >= 1) {
+    const mStr = m < 10 ? "0" + m : "" + m;
+    return `${h}:${mStr}:${sStr}`;
+  }
+  return `${m}:${sStr}`;
+}
+
+function parseTimeStr(str) {
+  const parts = str.trim().split(":").map(Number);
+  if (parts.some(Number.isNaN)) return NaN;
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return NaN;
+}
+
+function parseGcode(text) {
+  let pos = { X: 0, Y: 0, Z: 0 };
+  let motionMode = null;
+  let feed = 0;
+  let unitScale = 1.0; // G21 mm, G20 inch
+  const moves = [];
+  const tokenRe = /([A-Z])([-+]?\d*\.?\d+)/g;
+
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].replace(/\(.*?\)/g, "").split(";")[0].trim();
+    if (!line || line.startsWith("%")) continue;
+    line = line.toUpperCase();
+
+    let match;
+    const gCodes = [];
+    const params = {};
+    tokenRe.lastIndex = 0;
+    while ((match = tokenRe.exec(line)) !== null) {
+      const k = match[1];
+      const v = parseFloat(match[2]);
+      if (k === "G") gCodes.push(Math.round(v));
+      else if ("XYZIJKF".includes(k)) params[k] = v;
+    }
+
+    for (const g of gCodes) {
+      if (g === 20) unitScale = 25.4;
+      else if (g === 21) unitScale = 1.0;
+      else if (g === 0 || g === 1 || g === 2 || g === 3) motionMode = g;
+    }
+    if (params.F !== undefined) feed = params.F * unitScale;
+
+    if (motionMode === null) continue;
+    if (
+      params.X === undefined && params.Y === undefined && params.Z === undefined &&
+      params.I === undefined && params.J === undefined && params.K === undefined
+    ) continue;
+
+    const nx = params.X !== undefined ? params.X * unitScale : pos.X;
+    const ny = params.Y !== undefined ? params.Y * unitScale : pos.Y;
+    const nz = params.Z !== undefined ? params.Z * unitScale : pos.Z;
+    const dx = nx - pos.X, dy = ny - pos.Y, dz = nz - pos.Z;
+
+    let dist = 0, radius = null, cx = 0, cy = 0, a1 = 0, a2 = 0;
+    let tStart = [0, 0, 0], tEnd = [0, 0, 0];
+
+    if (motionMode === 0 || motionMode === 1) {
+      dist = Math.hypot(dx, dy, dz);
+      if (dist > 1e-9) {
+        tStart = [dx / dist, dy / dist, dz / dist];
+        tEnd = tStart;
+      }
+    } else {
+      const iOff = (params.I || 0) * unitScale;
+      const jOff = (params.J || 0) * unitScale;
+      cx = pos.X + iOff;
+      cy = pos.Y + jOff;
+      const r1 = Math.hypot(pos.X - cx, pos.Y - cy);
+      const r2 = Math.hypot(nx - cx, ny - cy);
+      radius = 0.5 * (r1 + r2);
+      a1 = Math.atan2(pos.Y - cy, pos.X - cx);
+      a2 = Math.atan2(ny - cy, nx - cx);
+      let da, tx1, ty1, tx2, ty2;
+      if (motionMode === 2) {
+        da = a1 - a2;
+        if (da <= 1e-6) da += 2 * Math.PI;
+        tx1 = Math.sin(a1); ty1 = -Math.cos(a1);
+        tx2 = Math.sin(a2); ty2 = -Math.cos(a2);
+      } else {
+        da = a2 - a1;
+        if (da <= 1e-6) da += 2 * Math.PI;
+        tx1 = -Math.sin(a1); ty1 = Math.cos(a1);
+        tx2 = -Math.sin(a2); ty2 = Math.cos(a2);
+      }
+      const arcLen = radius * da;
+      dist = Math.hypot(arcLen, dz);
+      if (dist > 1e-9) {
+        const s = arcLen / dist;
+        tStart = [tx1 * s, ty1 * s, dz / dist];
+        tEnd = [tx2 * s, ty2 * s, dz / dist];
+      }
+    }
+
+    moves.push({
+      mode: motionMode,
+      x0: pos.X, y0: pos.Y, z0: pos.Z,
+      x1: nx, y1: ny, z1: nz,
+      dx, dy, dz, dist, feed, radius,
+      cx, cy, a1, a2,
+      tStart, tEnd
+    });
+    pos = { X: nx, Y: ny, Z: nz };
+  }
+
+  // Drop initial positioning rapid from (0,0,0)
+  if (moves.length > 0 && moves[0].mode === 0) moves.shift();
+  return moves;
+}
+
+function estimateTime(moves, prof) {
+  const rapidXY = Math.max(1, prof.rapid_xy_mm_min) / 60.0;
+  const rapidZ = Math.max(1, prof.rapid_z_mm_min) / 60.0;
+  const zMax = Math.max(1, prof.z_max_feed_mm_min) / 60.0;
+  const aXY = Math.max(1, prof.accel_xy_mm_s2);
+  const aZ = Math.max(1, prof.accel_z_mm_s2);
+  const aCurve = Math.max(1, prof.curve_accel_mm_s2);
+  const vStart = Math.max(0, prof.start_speed_mm_min) / 60.0;
+  const jd = Math.max(0, prof.junction_dev_mm);
+  const smallR = Math.max(0, prof.small_arc_radius_mm);
+  const smallArcOh = Math.max(0, prof.small_arc_overhead_ms) / 1000.0;
+  const spindleDelay = Math.max(0, prof.spindle_delay_s);
+  const override = Math.max(0.05, prof.feed_override);
+
+  const n = moves.length;
+  const vNom = new Float64Array(n);
+  const aBlk = new Float64Array(n);
+
+  for (let i = 0; i < n; i++) {
+    const m = moves[i];
+    const d = m.dist;
+    if (d < 1e-9) {
+      vNom[i] = 1.0;
+      aBlk[i] = aXY;
+      continue;
+    }
+    const tx = Math.abs(m.dx) / d;
+    const ty = Math.abs(m.dy) / d;
+    const tz = Math.abs(m.dz) / d;
+    const txy = Math.hypot(m.dx, m.dy) / d;
+
+    let v;
+    if (m.mode === 0) {
+      v = 1e9;
+      if (tx > 1e-6) v = Math.min(v, rapidXY / tx);
+      if (ty > 1e-6) v = Math.min(v, rapidXY / ty);
+      if (tz > 1e-6) v = Math.min(v, rapidZ / tz);
+    } else {
+      v = Math.max(1e-3, (m.feed * override) / 60.0);
+      if (tz > 1e-6) v = Math.min(v, zMax / tz);
+      if ((m.mode === 2 || m.mode === 3) && m.radius !== null) {
+        v = Math.min(v, Math.max(vStart, Math.sqrt(aCurve * m.radius)));
+      }
+    }
+
+    let a = 1e9;
+    if (txy > 1e-6) a = Math.min(a, aXY / txy);
+    if (tz > 1e-6) a = Math.min(a, aZ / tz);
+    if (m.mode === 2 || m.mode === 3) a = Math.min(a, aXY);
+
+    vNom[i] = v;
+    aBlk[i] = a;
+  }
+
+  const vJunc = new Float64Array(n + 1);
+  for (let i = 0; i < n - 1; i++) {
+    if (jd <= 0 || moves[i].mode === 0 || moves[i + 1].mode === 0) {
+      vJunc[i + 1] = 0.0;
+      continue;
+    }
+    const t1 = moves[i].tEnd, t2 = moves[i + 1].tStart;
+    const dot = Math.max(-1, Math.min(1, t1[0]*t2[0] + t1[1]*t2[1] + t1[2]*t2[2]));
+    let vj;
+    if (dot > 0.999999) {
+      vj = Math.min(vNom[i], vNom[i + 1]);
+    } else if (dot < -0.999999) {
+      vj = Math.min(vStart, vNom[i], vNom[i + 1]);
+    } else {
+      const sinHalf = Math.sqrt(0.5 * (1.0 - dot));
+      if (sinHalf < 1e-6) {
+        vj = Math.min(vNom[i], vNom[i + 1]);
+      } else {
+        const rj = jd * sinHalf / (1.0 - sinHalf);
+        const aj = Math.min(aBlk[i], aBlk[i + 1]);
+        vj = Math.min(vNom[i], vNom[i + 1], Math.max(vStart, Math.sqrt(aj * rj)));
+      }
+    }
+    vJunc[i + 1] = vj;
+  }
+
+  for (let i = n - 1; i >= 0; i--) {
+    const vMaxIn = Math.sqrt(vJunc[i + 1] * vJunc[i + 1] + 2.0 * aBlk[i] * moves[i].dist);
+    if (vJunc[i] > vMaxIn) vJunc[i] = vMaxIn;
+  }
+  for (let i = 0; i < n; i++) {
+    const vMaxOut = Math.sqrt(vJunc[i] * vJunc[i] + 2.0 * aBlk[i] * moves[i].dist);
+    if (vJunc[i + 1] > vMaxOut) vJunc[i + 1] = vMaxOut;
+  }
+
+  let tRapid = 0, tLinear = 0, tArc = 0, tOverhead = 0;
+  let tightArcCount = 0, cutDist = 0, zRapidDist = 0;
+
+  for (let i = 0; i < n; i++) {
+    const m = moves[i];
+    const d = m.dist;
+    if (d < 1e-9) continue;
+    const v0 = vJunc[i], v1 = vJunc[i + 1], vm = vNom[i], a = aBlk[i];
+    const dAcc = Math.max(0, (vm * vm - v0 * v0) / (2.0 * a));
+    const dDec = Math.max(0, (vm * vm - v1 * v1) / (2.0 * a));
+    let dt;
+    if (dAcc + dDec <= d) {
+      dt = Math.max(0, (vm - v0) / a) + (d - dAcc - dDec) / vm + Math.max(0, (vm - v1) / a);
+    } else {
+      const vp = Math.sqrt(Math.max(v0 * v0, v1 * v1, (2.0 * a * d + v0 * v0 + v1 * v1) / 2.0));
+      dt = Math.max(0, (vp - v0) / a) + Math.max(0, (vp - v1) / a);
+    }
+
+    if (m.mode === 0) {
+      tRapid += dt;
+      if (Math.abs(m.dx) < 1e-6 && Math.abs(m.dy) < 1e-6) zRapidDist += d;
+    } else if (m.mode === 2 || m.mode === 3) {
+      tArc += dt;
+      cutDist += d;
+      if (m.radius !== null && m.radius < smallR) {
+        tightArcCount++;
+        tOverhead += smallArcOh;
+      }
+    } else {
+      tLinear += dt;
+      cutDist += d;
+    }
+  }
+
+  return {
+    totalS: spindleDelay + tRapid + tLinear + tArc + tOverhead,
+    spindleS: spindleDelay,
+    rapidS: tRapid,
+    linearS: tLinear,
+    arcS: tArc,
+    overheadS: tOverhead,
+    blocks: n,
+    tightArcCount,
+    cutDist,
+    zRapidDist
+  };
+}
+
+function drawPreview(moves, smallR) {
+  const canvas = document.getElementById("previewCanvas");
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  if (!moves.length) {
+    ctx.fillStyle = "#64748b";
+    ctx.font = "13px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("Load a G-code file to preview the 2D XY toolpath", rect.width / 2, rect.height / 2);
+    return;
+  }
+
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const m of moves) {
+    if (m.mode === 0 && Math.abs(m.dx) < 1e-6 && Math.abs(m.dy) < 1e-6) continue;
+    minX = Math.min(minX, m.x0, m.x1);
+    maxX = Math.max(maxX, m.x0, m.x1);
+    minY = Math.min(minY, m.y0, m.y1);
+    maxY = Math.max(maxY, m.y0, m.y1);
+  }
+  const pad = 22;
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const scale = Math.min((rect.width - pad * 2) / spanX, (rect.height - pad * 2) / spanY);
+  const offX = (rect.width - spanX * scale) / 2 - minX * scale;
+  const offY = (rect.height - spanY * scale) / 2 + maxY * scale;
+  const tx = x => x * scale + offX;
+  const ty = y => offY - y * scale;
+
+  // Draw rapids first
+  ctx.save();
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  for (const m of moves) {
+    if (m.mode === 0 && (Math.abs(m.dx) > 1e-6 || Math.abs(m.dy) > 1e-6)) {
+      ctx.moveTo(tx(m.x0), ty(m.y0));
+      ctx.lineTo(tx(m.x1), ty(m.y1));
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // Linear cuts
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 1.15;
+  ctx.beginPath();
+  for (const m of moves) {
+    if (m.mode === 1 && (Math.abs(m.dx) > 1e-6 || Math.abs(m.dy) > 1e-6)) {
+      ctx.moveTo(tx(m.x0), ty(m.y0));
+      ctx.lineTo(tx(m.x1), ty(m.y1));
+    }
+  }
+  ctx.stroke();
+
+  // Normal arcs
+  ctx.strokeStyle = "#818cf8";
+  ctx.lineWidth = 1.25;
+  for (const m of moves) {
+    if ((m.mode === 2 || m.mode === 3) && m.radius !== null && m.radius >= smallR) {
+      ctx.beginPath();
+      // Y is inverted on canvas, so CW (G2) in world becomes CCW=false? No: world CCW (+angle) is canvas CW (-angle)
+      ctx.arc(tx(m.cx), ty(m.cy), m.radius * scale, -m.a1, -m.a2, m.mode === 3);
+      ctx.stroke();
+    }
+  }
+
+  // Tight arcs highlighted in amber
+  ctx.strokeStyle = "#f59e0b";
+  ctx.lineWidth = 2.0;
+  for (const m of moves) {
+    if ((m.mode === 2 || m.mode === 3) && m.radius !== null && m.radius < smallR) {
+      ctx.beginPath();
+      ctx.arc(tx(m.cx), ty(m.cy), Math.max(1.2, m.radius * scale), -m.a1, -m.a2, m.mode === 3);
+      ctx.stroke();
+    }
+  }
+}
+
+function updateUI() {
+  if (!currentMoves.length) {
+    drawPreview([], profile.small_arc_radius_mm);
+    return;
+  }
+  const r = estimateTime(currentMoves, profile);
+  document.getElementById("estTotal").textContent = fmtTime(r.totalS);
+  document.getElementById("fileMeta").textContent = `${currentFileName} • ${r.totalS.toFixed(1)}s`;
+  document.getElementById("stLinear").textContent = fmtTime(r.linearS);
+  document.getElementById("stArc").textContent = fmtTime(r.arcS);
+  document.getElementById("stRapid").textContent = fmtTime(r.rapidS);
+  document.getElementById("stOverhead").textContent = fmtTime(r.overheadS);
+  document.getElementById("stBlocks").textContent = r.blocks.toLocaleString();
+  document.getElementById("stTightArcs").textContent = r.tightArcCount.toLocaleString();
+  document.getElementById("stCutDist").textContent = `${(r.cutDist / 1000).toFixed(2)} m`;
+  document.getElementById("stZRapid").textContent = `${(r.zRapidDist / 1000).toFixed(2)} m`;
+  drawPreview(currentMoves, profile.small_arc_radius_mm);
+}
+
+function handleFile(file) {
+  if (!file) return;
+  currentFileName = file.name;
+  const reader = new FileReader();
+  reader.onload = e => {
+    currentMoves = parseGcode(e.target.result);
+    document.getElementById("calMsg").textContent = "";
+    updateUI();
+  };
+  reader.readAsText(file);
+}
+
+// Event wiring
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+dropzone.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", e => handleFile(e.target.files[0]));
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropzone.classList.remove("dragover");
+  handleFile(e.dataTransfer.files[0]);
+});
+
+for (const key of Object.keys(DEFAULT_PROFILE)) {
+  const el = document.getElementById(key);
+  if (el) el.addEventListener("input", () => { syncProfileFromInputs(); updateUI(); });
+}
+
+document.getElementById("btnReset").addEventListener("click", () => {
+  profile = { ...DEFAULT_PROFILE };
+  saveProfile();
+  syncInputsFromProfile();
+  updateUI();
+});
+
+document.getElementById("btnExportJson").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "axiom_ar6.json";
+  a.click();
+});
+
+document.getElementById("btnImportJson").addEventListener("click", () => {
+  document.getElementById("jsonInput").click();
+});
+document.getElementById("jsonInput").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = ev => {
+    try {
+      profile = { ...DEFAULT_PROFILE, ...JSON.parse(ev.target.result) };
+      saveProfile();
+      syncInputsFromProfile();
+      updateUI();
+    } catch (err) {
+      alert("Invalid JSON profile file.");
+    }
+  };
+  r.readAsText(f);
+});
+
+document.getElementById("btnCalibrate").addEventListener("click", () => {
+  const msg = document.getElementById("calMsg");
+  if (!currentMoves.length) {
+    msg.style.color = "var(--red)";
+    msg.textContent = "Load a G-code file first.";
+    return;
+  }
+  const actualS = parseTimeStr(document.getElementById("calActual").value);
+  if (Number.isNaN(actualS) || actualS <= 0) {
+    msg.style.color = "var(--red)";
+    msg.textContent = "Enter time as MM:SS (e.g. 19:21).";
+    return;
+  }
+  const r = estimateTime(currentMoves, profile);
+  const baseS = r.totalS - r.overheadS;
+  const diffS = actualS - baseS;
+  if (r.tightArcCount === 0) {
+    msg.style.color = "var(--amber)";
+    msg.textContent = `No tight arcs (< ${profile.small_arc_radius_mm}mm) found. Delta: ${diffS >= 0 ? "+" : ""}${diffS.toFixed(1)}s`;
+    return;
+  }
+  const newOh = Math.max(0, Math.round((diffS / r.tightArcCount) * 1000 * 10) / 10);
+  profile.small_arc_overhead_ms = newOh;
+  saveProfile();
+  syncInputsFromProfile();
+  updateUI();
+  msg.style.color = "var(--green)";
+  msg.textContent = `Calibrated: tight-arc lag set to ${newOh} ms (${r.tightArcCount} tight arcs).`;
+});
+
+window.addEventListener("resize", () => drawPreview(currentMoves, profile.small_arc_radius_mm));
+syncInputsFromProfile();
+drawPreview([], profile.small_arc_radius_mm);
+</script>
+</body>
+</html>
