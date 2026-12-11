@@ -247,9 +247,9 @@
 <header>
   <div>
     <h1>Axiom AR6 / RichAuto B18 — G-Code Cycle Time Estimator</h1>
-    <div class="sub">100% Offline Standalone Tool &bull; Calibrated Kinematic + Tight-Arc DSP Model</div>
+    <div class="sub">100% Offline Standalone Tool &bull; Calibrated Kinematic + Centripetal Curve-Accel Model</div>
   </div>
-  <span class="badge">AR6 / B18 Profile Ready</span>
+  <span class="badge">AR6 / B18 v2 &bull; ca=75</span>
 </header>
 
 <main class="container">
@@ -327,7 +327,7 @@
       <div class="cal-box">
         <h2>3. Stopwatch Calibrator</h2>
         <div style="font-size:0.78rem; color:var(--muted);">
-          Enter actual measured time (MM:SS) to tune tight-arc lag for the loaded file:
+          Enter actual measured time (MM:SS) to tune Curve Accel for the loaded file:
         </div>
         <div class="cal-row">
           <input id="calActual" type="text" placeholder="e.g. 19:21" />
@@ -382,16 +382,16 @@ const DEFAULT_PROFILE = {
   z_max_feed_mm_min: 800,
   accel_xy_mm_s2: 800,
   accel_z_mm_s2: 400,
-  curve_accel_mm_s2: 800,
+  curve_accel_mm_s2: 75,
   start_speed_mm_min: 100,
   junction_dev_mm: 0.05,
-  small_arc_radius_mm: 2.0,
-  small_arc_overhead_ms: 102,
+  small_arc_radius_mm: 3.5,
+  small_arc_overhead_ms: 0,
   spindle_delay_s: 6,
   feed_override: 1.0
 };
 
-const STORAGE_KEY = "axiom_ar6_b18_profile_v3";
+const STORAGE_KEY = "axiom_ar6_b18_profile_v4";
 let profile = loadProfile();
 let currentMoves = [];
 let currentFileName = "";
@@ -867,21 +867,39 @@ document.getElementById("btnCalibrate").addEventListener("click", () => {
     msg.textContent = "Enter time as MM:SS (e.g. 19:21).";
     return;
   }
-  const r = estimateTime(currentMoves, profile);
-  const baseS = r.totalS - r.overheadS;
-  const diffS = actualS - baseS;
-  if (r.tightArcCount === 0) {
+  const arcCount = currentMoves.filter(m => m.mode === 2 || m.mode === 3).length;
+  if (arcCount === 0) {
+    const r = estimateTime(currentMoves, profile);
+    const diffS = actualS - r.totalS;
     msg.style.color = "var(--amber)";
-    msg.textContent = `No tight arcs (< ${profile.small_arc_radius_mm}mm) found. Delta: ${diffS >= 0 ? "+" : ""}${diffS.toFixed(1)}s`;
+    msg.textContent = `No arcs in file to calibrate curve accel. Delta: ${diffS >= 0 ? "+" : ""}${diffS.toFixed(1)}s`;
     return;
   }
-  const newOh = Math.max(0, Math.round((diffS / r.tightArcCount) * 1000 * 10) / 10);
-  profile.small_arc_overhead_ms = newOh;
+  // Binary search curve_accel_mm_s2 in [10, 1000] (higher curve_accel => shorter time)
+  let lo = 10, hi = 1000;
+  const testProf = { ...profile, small_arc_overhead_ms: 0 };
+  const tSlowest = estimateTime(currentMoves, { ...testProf, curve_accel_mm_s2: lo }).totalS;
+  const tFastest = estimateTime(currentMoves, { ...testProf, curve_accel_mm_s2: hi }).totalS;
+  if (actualS >= tSlowest) {
+    lo = hi = 10;
+  } else if (actualS <= tFastest) {
+    lo = hi = 1000;
+  } else {
+    for (let iter = 0; iter < 30; iter++) {
+      const mid = 0.5 * (lo + hi);
+      const tMid = estimateTime(currentMoves, { ...testProf, curve_accel_mm_s2: mid }).totalS;
+      if (tMid > actualS) lo = mid;
+      else hi = mid;
+    }
+  }
+  const newCa = Math.round(0.5 * (lo + hi));
+  profile.curve_accel_mm_s2 = newCa;
+  profile.small_arc_overhead_ms = 0;
   saveProfile();
   syncInputsFromProfile();
   updateUI();
   msg.style.color = "var(--green)";
-  msg.textContent = `Calibrated: tight-arc lag set to ${newOh} ms (${r.tightArcCount} tight arcs).`;
+  msg.textContent = `Calibrated: Curve Accel set to ${newCa} mm/s² (Tight Arc Lag = 0 ms).`;
 });
 
 window.addEventListener("resize", () => drawPreview(currentMoves, profile.small_arc_radius_mm));
