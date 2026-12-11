@@ -249,7 +249,7 @@
     <h1>Axiom AR6 / RichAuto B18 — G-Code Cycle Time Estimator</h1>
     <div class="sub">100% Offline Standalone Tool &bull; Calibrated Kinematic + Centripetal Curve-Accel Model</div>
   </div>
-  <span class="badge">AR6 / B18 v2 &bull; ca=75</span>
+  <span class="badge">AR6 / B18 v3 &bull; ca=75 &bull; lag=0ms</span>
 </header>
 
 <main class="container">
@@ -391,7 +391,12 @@ const DEFAULT_PROFILE = {
   feed_override: 1.0
 };
 
-const STORAGE_KEY = "axiom_ar6_b18_profile_v4";
+const STORAGE_KEY = "axiom_ar6_b18_profile_v5";
+// Clear older cached profiles so updated defaults always take effect
+try {
+  localStorage.removeItem("axiom_ar6_b18_profile_v3");
+  localStorage.removeItem("axiom_ar6_b18_profile_v4");
+} catch (e) {}
 let profile = loadProfile();
 let currentMoves = [];
 let currentFileName = "";
